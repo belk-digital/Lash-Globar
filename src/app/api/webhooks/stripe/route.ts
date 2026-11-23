@@ -5,6 +5,7 @@ import { getStripe } from '@/lib/stripe';
 import {
   WOO_NOT_CONFIGURED_MESSAGE,
   getWooConfig,
+  isBlockedByFirewall,
   notifyWoo,
   parseOrderId,
 } from '@/lib/woo-bridge';
@@ -69,7 +70,7 @@ export async function POST(request: Request) {
 /**
  * Tells the WooCommerce site that one of its orders was paid.
  * A failed delivery returns 500 so Stripe retries (it keeps trying for days); the confirmation is
- * idempotent on the WooCommerce side, so repeats are harmless.
+ * idempotent on the WooCommerce side, so repeats are harmless. The exception is a firewall block (see below).
  */
 async function forwardToWoo(
   intent: Stripe.PaymentIntent,
@@ -96,6 +97,21 @@ async function forwardToWoo(
   );
   // 404/422 mean WooCommerce will never accept it (unknown order, bad data): stop the retries.
   if (result.permanent) return NextResponse.json({ received: true, forwarded: false });
+  // A firewall (for example Cloudflare's "Just a moment..." page) is turning this server away. Retrying cannot
+  // help, and the shop does not need this message: its plugin asks this site whether the order was paid when
+  // the customer returns and every ten minutes. Answer 200 so Stripe stops retrying and stops sending warning
+  // emails. The reason stays visible in this reply (Stripe's webhook dashboard) and in the logs.
+  if (isBlockedByFirewall(result)) {
+    console.warn(
+      `[webhook] A firewall blocked the paid message for order ${orderId} (HTTP ${result.status}). Not retrying: the shop confirms the order itself by asking this site.`,
+    );
+    return NextResponse.json({
+      received: true,
+      forwarded: false,
+      wp_status: result.status,
+      note: 'Blocked by a firewall in front of WordPress. The shop confirms the order itself.',
+    });
+  }
   // Say WHY in the reply, so it is visible in Stripe's webhook dashboard (no secrets are ever in here):
   // wp_status 0 = no answer, 3xx = redirected, 401 = secrets differ, 403 = a firewall said no.
   return NextResponse.json(

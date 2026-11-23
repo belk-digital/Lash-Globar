@@ -230,6 +230,20 @@ export async function notifyWoo(
   }
 }
 
+/**
+ * True when a firewall answered instead of WordPress: Cloudflare's "Just a moment..." challenge, or a security
+ * plugin's 403. Retrying a blocked request can never get through, so callers stop retrying. Nothing is lost: the
+ * shop does not depend on this message, because the plugin asks this site about its unpaid orders itself
+ * (when the customer returns, every ten minutes, and from the order screen).
+ */
+export function isBlockedByFirewall(result: WooNotifyResult): boolean {
+  if (result.ok) return false;
+  if (result.status === 403) return true;
+  return (
+    result.status === 503 && /just a moment|challenge-platform|cf-chl/i.test(result.detail ?? '')
+  );
+}
+
 export type WooReturnStatus = 'paid' | 'pending' | 'cancelled';
 
 /**

@@ -220,6 +220,10 @@ and set `NEXT_PUBLIC_SITE_URL` and redeploy. No code change.
   last six hours, and on demand from the order screen (_Order actions, Check card payment status_).
 - If WordPress is unreachable when a payment completes, the webhook returns 500 and says why (`wp_status`, visible in Stripe's
   webhook dashboard), and Stripe retries for days.
+- **A firewall block is different.** If Cloudflare (its "Just a moment..." challenge) or a security plugin answers 403 instead of
+  WordPress, retrying can never help, so the webhook replies **200** with `forwarded: false` and `wp_status` and logs a warning.
+  Nothing is lost: the shop completes the order itself by asking this site (when the customer returns, every ten minutes, and from
+  the order screen). Fixing the block (see the plugin README) only makes the confirmation instant.
 - A cancelled return carries **no** order number, so it can't be used to look up someone's order.
 - If a customer pays **twice** for one order (for example from two open payment pages after the total was edited), WooCommerce
   keeps the first payment and adds one order note: "A second card payment (...) was received ... Refund the extra payment in the
