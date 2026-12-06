@@ -8,7 +8,7 @@ import { Providers } from '@/components/layout/Providers';
 import { SiteFrame } from '@/components/layout/SiteFrame';
 import { SmoothScroll } from '@/components/layout/SmoothScroll';
 import { IMAGES } from '@/lib/images';
-import { SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, SITE_URL } from '@/lib/site';
+import { ALLOW_INDEXING, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, SITE_URL } from '@/lib/site';
 import './globals.css';
 
 // One family, two voices. Archivo is a variable font with a WIDTH axis: we set it wide + heavy
@@ -37,6 +37,8 @@ export const metadata: Metadata = {
   },
   description: SITE_DESCRIPTION,
   applicationName: SITE_NAME,
+  // Not indexed until NEXT_PUBLIC_ALLOW_INDEXING=true (see lib/site.ts).
+  robots: ALLOW_INDEXING ? undefined : { index: false, follow: false },
   openGraph: {
     type: 'website',
     siteName: SITE_NAME,

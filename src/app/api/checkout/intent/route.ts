@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { IntentResponse } from '@/lib/checkout-types';
-import { encodeLines, priceCart } from '@/lib/payments';
+import { NON_CARD_METHODS, encodeLines, priceCart } from '@/lib/payments';
 import { SITE_NAME } from '@/lib/site';
 import { STRIPE_NOT_CONFIGURED_MESSAGE, describeStripeError, getStripe } from '@/lib/stripe';
 
@@ -14,9 +14,11 @@ const fail = (error: string, status: number) =>
  * POST /api/checkout/intent
  * Body: `{ items: { id, quantity, variant? }[] }` (a bare array is accepted too).
  *
- * Creates a Stripe PaymentIntent for the bag and returns its client secret, which the /checkout
- * page hands to Stripe's card form (the Payment Element) so the customer pays on this site.
- * Amounts are always priced here from the catalog, never taken from the browser.
+ * Creates a Stripe PaymentIntent for the bag and returns its client secret. The /checkout page calls
+ * this only when the customer presses Pay (so just looking at the page creates nothing in Stripe) and
+ * then confirms the payment with the card form (the Payment Element) on this site.
+ * Amounts are always priced here from the catalog, never taken from the browser. If the browser sends
+ * `expectedTotal` (the total it showed the customer) and it no longer matches, nothing is created.
  */
 export async function POST(request: Request) {
   const stripe = getStripe();
@@ -35,11 +37,21 @@ export async function POST(request: Request) {
   if (!priced.ok) return fail(priced.error, 400);
   const { cart } = priced;
 
+  // The customer must pay exactly what the page showed them.
+  const expectedTotal = Array.isArray(body)
+    ? undefined
+    : (body as { expectedTotal?: unknown } | null)?.expectedTotal;
+  if (expectedTotal !== undefined && expectedTotal !== cart.total) {
+    return fail('The price of your bag has changed. Please review it and try again.', 409);
+  }
+
   try {
     const intent = await stripe.paymentIntents.create({
       amount: cart.total,
       currency: 'usd',
-      allowed_payment_method_types: ['card'],
+      // Must match how the /checkout card form is built (Stripe's dynamic methods, minus everything but card).
+      automatic_payment_methods: { enabled: true },
+      excluded_payment_method_types: NON_CARD_METHODS as unknown as string[],
       description: `${SITE_NAME} order`,
       metadata: {
         kind: 'store',

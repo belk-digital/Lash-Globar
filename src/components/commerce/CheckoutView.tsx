@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import {
   AddressElement,
@@ -21,8 +21,9 @@ import {
   useCartStore,
   type CartLine,
 } from '@/lib/cart-store';
-import type { IntentResponse } from '@/lib/checkout-types';
+import type { IntentResponse, QuoteResponse } from '@/lib/checkout-types';
 import { FEATURED_PRODUCTS } from '@/lib/products';
+import { NON_CARD_METHODS } from '@/lib/payments';
 import { ROUTES, SHIPPING_COUNTRIES } from '@/lib/site';
 import {
   STRIPE_NOT_READY_MESSAGE,
@@ -39,6 +40,10 @@ const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
  * The /checkout page: contact, shipping address and the card form, all on this site.
  * The card form is Stripe's Payment Element, so card numbers are typed into Stripe's secure fields
  * (an iframe) and never reach our servers, but the customer never leaves the page to pay.
+ *
+ * Opening or editing this page creates NOTHING in Stripe: the bag is only priced (/api/checkout/quote).
+ * The Stripe payment is created when the customer presses Pay, so abandoned visits never show up as
+ * "Incomplete" payments in the Stripe dashboard.
  */
 export function CheckoutView() {
   const items = useCartStore((s) => s.items);
@@ -49,7 +54,7 @@ export function CheckoutView() {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{
     key: string;
-    intent: IntentResponse | null;
+    quote: QuoteResponse | null;
     error: string | null;
   } | null>(null);
 
@@ -63,7 +68,7 @@ export function CheckoutView() {
 
   // A result only counts for the request it answered, so changing the bag shows the loader again.
   const current = result?.key === requestKey ? result : null;
-  const intent = current?.intent ?? null;
+  const quote = current?.quote ?? null;
   const error = current?.error ?? null;
 
   useEffect(() => {
@@ -72,29 +77,29 @@ export function CheckoutView() {
 
     (async () => {
       try {
-        const res = await fetch('/api/checkout/intent', {
+        const res = await fetch('/api/checkout/quote', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items: JSON.parse(payload) }),
         });
-        const data = (await res.json().catch(() => ({}))) as Partial<IntentResponse> & {
+        const data = (await res.json().catch(() => ({}))) as Partial<QuoteResponse> & {
           error?: string;
         };
         if (cancelled) return;
-        if (!res.ok || !data.clientSecret) {
+        if (!res.ok || typeof data.total !== 'number') {
           setResult({
             key: requestKey,
-            intent: null,
+            quote: null,
             error: data.error ?? 'Checkout is unavailable right now. Please try again shortly.',
           });
           return;
         }
-        setResult({ key: requestKey, intent: data as IntentResponse, error: null });
+        setResult({ key: requestKey, quote: data as QuoteResponse, error: null });
       } catch {
         if (!cancelled) {
           setResult({
             key: requestKey,
-            intent: null,
+            quote: null,
             error: 'Network error. Please check your connection and try again.',
           });
         }
@@ -151,22 +156,25 @@ export function CheckoutView() {
                 </Button>
               }
             />
-          ) : !intent ? (
+          ) : !quote ? (
             <Panel aria-busy="true" aria-live="polite" className="p-5 sm:p-8 lg:p-10">
               <Label tone="ink">Preparing secure payment…</Label>
               <div className="mt-6 h-72 animate-pulse bg-mist" />
             </Panel>
           ) : (
+            // The card form is set up from the total alone; the Stripe payment is created on Pay.
             <Elements
-              key={intent.clientSecret}
               stripe={stripePromise}
               options={{
-                clientSecret: intent.clientSecret,
+                mode: 'payment',
+                amount: quote.total,
+                currency: 'usd',
+                excludedPaymentMethodTypes: NON_CARD_METHODS,
                 appearance: stripeAppearance,
                 fonts: stripeFonts,
               }}
             >
-              <PaymentForm intent={intent} />
+              <PaymentForm payload={payload} quote={quote} />
             </Elements>
           )}
         </div>
@@ -179,14 +187,14 @@ export function CheckoutView() {
             <h2 className="label mb-6 text-ink">Order summary</h2>
             <SummaryLines lines={lines} />
             <dl className="mt-6 space-y-2 text-sm">
-              <Row label="Subtotal" value={formatPrice(intent?.subtotal ?? subtotal)} />
+              <Row label="Subtotal" value={formatPrice(quote?.subtotal ?? subtotal)} />
               <Row
                 label="Shipping"
                 value={
-                  intent
-                    ? intent.shipping === 0
+                  quote
+                    ? quote.shipping === 0
                       ? 'Free'
-                      : formatPrice(intent.shipping)
+                      : formatPrice(quote.shipping)
                     : 'Calculated below'
                 }
               />
@@ -194,7 +202,7 @@ export function CheckoutView() {
             <div className="mt-4 flex items-baseline justify-between border-t border-ink pt-4">
               <span className="label text-ink">Total</span>
               <span className="display text-3xl tabular-nums tracking-[-0.02em]">
-                {formatMoney(intent?.total ?? subtotal)}
+                {formatMoney(quote?.total ?? subtotal)}
               </span>
             </div>
             <Link
@@ -210,12 +218,15 @@ export function CheckoutView() {
   );
 }
 
-function PaymentForm({ intent }: { intent: IntentResponse }) {
+function PaymentForm({ payload, quote }: { payload: string; quote: QuoteResponse }) {
   const stripe = useStripe();
   const elements = useElements();
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // The payment created for this exact bag and total. A declined card is retried on the SAME payment,
+  // so a customer who mistypes a card does not leave a trail of unfinished payments in Stripe.
+  const created = useRef<{ key: string; clientSecret: string } | null>(null);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -228,10 +239,51 @@ function PaymentForm({ intent }: { intent: IntentResponse }) {
     setBusy(true);
     setMessage(null);
 
-    // On success the browser is sent to return_url (the "Thank you" page). We only get control back
-    // here when something needs fixing: a declined card, a missing field, a network problem.
+    // 1. Check every field on the form (nothing is created in Stripe yet).
+    const checked = await elements.submit();
+    if (checked.error) {
+      setMessage(checked.error.message?.trim() || 'Please check your details and try again.');
+      setBusy(false);
+      return;
+    }
+
+    // 2. Only now create the Stripe payment (or reuse the one made for this same bag).
+    const bagKey = `${payload}|${quote.total}`;
+    let clientSecret = created.current?.key === bagKey ? created.current.clientSecret : null;
+    if (!clientSecret) {
+      try {
+        const res = await fetch('/api/checkout/intent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: JSON.parse(payload), expectedTotal: quote.total }),
+        });
+        const data = (await res.json().catch(() => ({}))) as Partial<IntentResponse> & {
+          error?: string;
+        };
+        if (!res.ok || !data.clientSecret) {
+          setMessage(
+            data.error ??
+              'We could not start the payment. You have not been charged. Please try again.',
+          );
+          setBusy(false);
+          return;
+        }
+        clientSecret = data.clientSecret;
+        created.current = { key: bagKey, clientSecret };
+      } catch {
+        setMessage(
+          'Network error. You have not been charged. Please check your connection and try again.',
+        );
+        setBusy(false);
+        return;
+      }
+    }
+
+    // 3. Confirm the payment. On success the browser is sent to return_url (the "Thank you" page). We only
+    // get control back here when something needs fixing: a declined card, a missing field, a network problem.
     const { error } = await stripe.confirmPayment({
       elements,
+      clientSecret,
       confirmParams: {
         return_url: `${window.location.origin}/checkout/success`,
         receipt_email: email,
@@ -285,7 +337,7 @@ function PaymentForm({ intent }: { intent: IntentResponse }) {
         ) : null}
 
         <Button type="submit" size="lg" block loading={busy} disabled={!stripe} className="mt-8">
-          {`Pay ${formatMoney(intent.total)}`}
+          {`Pay ${formatMoney(quote.total)}`}
         </Button>
         <p className="label mt-4 text-center text-ink-soft">
           Payments are processed securely by Stripe · Card details never touch our servers

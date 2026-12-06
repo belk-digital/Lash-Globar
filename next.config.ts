@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { NextConfig } from 'next';
+import { ALLOW_INDEXING } from './src/lib/site';
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -21,6 +22,10 @@ const nextConfig: NextConfig = {
       { key: 'Cache-Control', value: 'no-store' },
     ];
     return [
+      // Belt and braces with the <meta robots> tag: also covers images, PDFs and API responses.
+      ...(ALLOW_INDEXING
+        ? []
+        : [{ source: '/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] }]),
       { source: '/pay/:path*', headers: protect },
       { source: '/checkout', headers: protect },
       { source: '/checkout/success', headers: protect },

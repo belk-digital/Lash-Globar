@@ -18,6 +18,12 @@ export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3
   '',
 );
 
+/**
+ * Search engines are asked NOT to index the site until this is switched on. Set NEXT_PUBLIC_ALLOW_INDEXING=true
+ * (on the live site, then redeploy) when you are ready to be found on Google.
+ */
+export const ALLOW_INDEXING = process.env.NEXT_PUBLIC_ALLOW_INDEXING === 'true';
+
 export const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL ?? 'hello@lashglobar.com';
 
 /** Free-shipping threshold in cents (matches the announcement bar copy). */

@@ -1,12 +1,16 @@
 /** Shapes shared by the checkout API routes and the pages that show them. */
 
-/** Returned by POST /api/checkout/intent: what the embedded card form needs. */
-export type IntentResponse = {
-  clientSecret: string;
+/** Returned by POST /api/checkout/quote: the bag priced on the server. No payment exists yet. */
+export type QuoteResponse = {
   /** All amounts are integer cents, priced on the server from the catalog. */
   subtotal: number;
   shipping: number;
   total: number;
+};
+
+/** Returned by POST /api/checkout/intent (called when the customer presses Pay). */
+export type IntentResponse = QuoteResponse & {
+  clientSecret: string;
 };
 
 /** Returned by GET /api/checkout/order - shown on the "Thank you" page. */

@@ -1,10 +1,13 @@
 import type { MetadataRoute } from 'next';
 import { ARTICLES } from '@/lib/articles';
 import { CATEGORIES, PRODUCTS } from '@/lib/products';
-import { SITE_URL } from '@/lib/site';
+import { ALLOW_INDEXING, SITE_URL } from '@/lib/site';
 
 /** /sitemap.xml - public, indexable pages only (no cart, checkout or API routes). */
 export default function sitemap(): MetadataRoute.Sitemap {
+  // Empty while the site is set to noindex (see lib/site.ts).
+  if (!ALLOW_INDEXING) return [];
+
   const now = new Date();
   const entry = (
     path: string,
