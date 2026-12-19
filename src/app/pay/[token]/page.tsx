@@ -4,7 +4,7 @@ import { PayForm } from '@/components/commerce/PayForm';
 import { Button } from '@/components/ui/Button';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { getStripe } from '@/lib/stripe';
-import { getWooConfig, parseOrderId, parsePayToken } from '@/lib/woo-bridge';
+import { getBridgeOrderId, getWooConfig, parsePayToken } from '@/lib/woo-bridge';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,7 +42,7 @@ export default async function PayPage({ params }: Props) {
     notFound();
   }
 
-  const orderId = parseOrderId(intent.metadata?.woo_order_id);
+  const orderId = getBridgeOrderId(intent.metadata);
   if (!orderId || !intent.client_secret) notFound();
 
   // Already paid (or the bank is confirming): do not show the form again, finish the journey instead.

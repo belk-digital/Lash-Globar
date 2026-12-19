@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
 import { STRIPE_NOT_CONFIGURED_MESSAGE, describeStripeError, getStripe } from '@/lib/stripe';
 import {
+  BRIDGE_ORDER_META_KEY,
   WOO_NOT_CONFIGURED_MESSAGE,
   WOO_SIGNATURE_HEADER,
   WOO_TIMESTAMP_HEADER,
@@ -98,15 +99,16 @@ export async function POST(request: Request) {
     currency: 'usd',
     allowed_payment_method_types: ['card'],
     receipt_email: email,
-    metadata: { woo_order_id: orderId },
+    metadata: { [BRIDGE_ORDER_META_KEY]: orderId },
   };
-  const idempotencyKey = `woo-pi-${createHash('sha256').update(JSON.stringify(params)).digest('hex')}`;
+  const idempotencyKey = `ext-pi-${createHash('sha256').update(JSON.stringify(params)).digest('hex')}`;
 
   try {
     const intent = await stripe.paymentIntents.create(params, { idempotencyKey });
+    const token = createPayToken(config.secret, intent.id);
     return NextResponse.json(
       {
-        url: `${origin}/pay/${createPayToken(config.secret, intent.id)}`,
+        url: `${origin}/pay/enter?t=${encodeURIComponent(token)}`,
         payment_intent: intent.id,
       },
       { headers: { 'cache-control': 'no-store' } },

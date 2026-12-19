@@ -4,9 +4,9 @@ import {
   PAYMENT_INTENT_SECRET,
   WOO_NOT_CONFIGURED_MESSAGE,
   buildReturnRedirect,
+  getBridgeOrderId,
   getWooConfig,
   notifyWoo,
-  parseOrderId,
   sameText,
   type WooReturnStatus,
 } from '@/lib/woo-bridge';
@@ -76,7 +76,7 @@ export async function GET(request: NextRequest) {
   if (!intent.client_secret || !sameText(intent.client_secret, secret)) {
     return text('This payment link is not valid.', 400);
   }
-  const orderId = parseOrderId(intent.metadata?.woo_order_id);
+  const orderId = getBridgeOrderId(intent.metadata);
   if (!orderId) return text('This payment link is not valid.', 400);
 
   let status: WooReturnStatus;

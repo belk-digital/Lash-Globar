@@ -5,6 +5,7 @@ import {
   WOO_NOT_CONFIGURED_MESSAGE,
   WOO_SIGNATURE_HEADER,
   WOO_TIMESTAMP_HEADER,
+  getBridgeOrderId,
   getWooConfig,
   parseOrderId,
   verifySignedRequest,
@@ -58,7 +59,7 @@ export async function POST(request: Request) {
 
   try {
     const intent = await stripe.paymentIntents.retrieve(id);
-    if (parseOrderId(intent.metadata?.woo_order_id) !== orderId) {
+    if (getBridgeOrderId(intent.metadata) !== orderId) {
       return fail('That payment does not belong to this order.', 404);
     }
     const status =

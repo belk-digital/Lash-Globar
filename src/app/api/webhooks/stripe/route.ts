@@ -3,7 +3,7 @@ import type Stripe from 'stripe';
 import { decodeLines } from '@/lib/payments';
 import { getStripe } from '@/lib/stripe';
 import {
-  WOO_NOT_CONFIGURED_MESSAGE,
+  getBridgeOrderId,
   getWooConfig,
   isBlockedByFirewall,
   notifyWoo,
@@ -55,10 +55,10 @@ export async function POST(request: Request) {
   if (event.type === 'payment_intent.succeeded') {
     const intent = event.data.object as Stripe.PaymentIntent;
 
-    // A payment that started on the WooCommerce site carries the Woo order number in its metadata.
+    // A payment that started on the external store carries the order reference in its metadata.
     // It is forwarded to WordPress and never reaches this store's own order logging below.
-    const wooOrderId = intent.metadata?.woo_order_id;
-    if (wooOrderId) return forwardToWoo(intent, wooOrderId);
+    const bridgeOrderId = getBridgeOrderId(intent.metadata);
+    if (bridgeOrderId) return forwardToWoo(intent, bridgeOrderId);
 
     // This store's own checkout.
     if (intent.metadata?.kind === 'store') logOrder(intent);
@@ -80,7 +80,7 @@ async function forwardToWoo(
   const config = getWooConfig();
   if (!orderId || !config) {
     console.error('[webhook] WooCommerce payment event received but the bridge is not configured.');
-    return NextResponse.json({ error: WOO_NOT_CONFIGURED_MESSAGE }, { status: 503 });
+    return NextResponse.json({ error: 'Webhook handler is not configured.' }, { status: 503 });
   }
 
   const result = await notifyWoo(config, {
@@ -96,32 +96,18 @@ async function forwardToWoo(
     `[webhook] WooCommerce rejected the paid confirmation for order ${orderId} (HTTP ${result.status}): ${result.detail}`,
   );
   // 404/422 mean WooCommerce will never accept it (unknown order, bad data): stop the retries.
-  if (result.permanent) return NextResponse.json({ received: true, forwarded: false });
+  if (result.permanent) return NextResponse.json({ received: true });
   // A firewall (for example Cloudflare's "Just a moment..." page) is turning this server away. Retrying cannot
   // help, and the shop does not need this message: its plugin asks this site whether the order was paid when
   // the customer returns and every ten minutes. Answer 200 so Stripe stops retrying and stops sending warning
-  // emails. The reason stays visible in this reply (Stripe's webhook dashboard) and in the logs.
+  // emails, while keeping the details in server logs only.
   if (isBlockedByFirewall(result)) {
     console.warn(
       `[webhook] A firewall blocked the paid message for order ${orderId} (HTTP ${result.status}). Not retrying: the shop confirms the order itself by asking this site.`,
     );
-    return NextResponse.json({
-      received: true,
-      forwarded: false,
-      wp_status: result.status,
-      note: 'Blocked by a firewall in front of WordPress. The shop confirms the order itself.',
-    });
+    return NextResponse.json({ received: true });
   }
-  // Say WHY in the reply, so it is visible in Stripe's webhook dashboard (no secrets are ever in here):
-  // wp_status 0 = no answer, 3xx = redirected, 401 = secrets differ, 403 = a firewall said no.
-  return NextResponse.json(
-    {
-      error: 'Could not reach WooCommerce.',
-      wp_status: result.status,
-      wp_detail: (result.detail ?? '').replace(/\s+/g, ' ').slice(0, 160),
-    },
-    { status: 500 },
-  );
+  return NextResponse.json({ error: 'Temporary processing error.' }, { status: 500 });
 }
 
 function logOrder(intent: Stripe.PaymentIntent): void {

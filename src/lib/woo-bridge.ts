@@ -114,6 +114,14 @@ export function parseOrderId(value: unknown): string | null {
   return typeof text === 'string' && /^[0-9]{1,20}$/.test(text) ? text : null;
 }
 
+export const BRIDGE_ORDER_META_KEY = 'order_ref';
+
+export function getBridgeOrderId(
+  metadata: Record<string, string> | null | undefined,
+): string | null {
+  return parseOrderId(metadata?.[BRIDGE_ORDER_META_KEY] ?? metadata?.woo_order_id);
+}
+
 /**
  * The address THIS site was reached on (for example https://lash-globar.vercel.app, later
  * https://lashglobar.com). The plugin calls the payment service at the address saved in its settings, so
